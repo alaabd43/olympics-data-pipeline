@@ -123,6 +123,10 @@ This is a relationship, not proof that money or size is the cause.
 
 `dashboard/olympics.lvdash.json` shows the five answers on one page. To open it in Databricks: **Dashboards → Import dashboard from file**.
 
+![Dashboard: totals, top countries, income and population](screenshots/06_dashboard_1.png)
+![Dashboard: women's participation, age and height of winners](screenshots/06_dashboard_2.png)
+![Dashboard: host country](screenshots/06_dashboard_3.png)
+
 ---
 
 ## Data Quality Rules
@@ -156,6 +160,8 @@ Every change to a Delta table is saved as a new version. `05_time_travel` shows 
 2. Delete all gold medals by mistake (255,698 rows left).
 3. Read the old version with `VERSION AS OF`, without changing the table.
 4. Bring the table back with `RESTORE TABLE` (269,066 rows again).
+
+![Time travel: the restored table and its history](screenshots/07_time_travel.png)
 
 ---
 
