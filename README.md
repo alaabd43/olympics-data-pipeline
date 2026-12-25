@@ -132,5 +132,5 @@ No passwords or keys are used anywhere in this project.
 
 | Member | Parts built |
 |---|---|
-| *(name)* | Data download, country mapping table, `01_ingest`, `03_curated`, Databricks Job, CSV vs Parquet comparison, GitHub |
-| *(name)* | Questions and quality rules, pipeline diagram, `02_clean`, SQL queries, dashboard, Delta Time Travel |
+| *Alaa Badawee* | Data download, country mapping table, `01_ingest`, `03_curated`, Databricks Job, CSV vs Parquet comparison, GitHub |
+| *Baylasan Saleh* | Questions and quality rules, pipeline diagram, `02_clean`, SQL queries, dashboard, Delta Time Travel |
