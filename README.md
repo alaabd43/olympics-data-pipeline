@@ -1,4 +1,4 @@
-![Olympics Data Pipeline](screenshots/banner.png)
+![Olympics Data Pipeline](banner.png)
 
 # Olympics Data Pipeline
 
