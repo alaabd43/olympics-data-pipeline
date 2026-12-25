@@ -1,0 +1,683 @@
+{
+  "datasets": [
+    {
+      "name": "q1",
+      "displayName": "Q1 - Which countries won the most medals in history?",
+      "queryLines": [
+        "WITH medals AS (\n",
+        "  -- a team medal has one row per athlete: count it once per country\n",
+        "  SELECT DISTINCT f.games, g.year, g.season, f.event, f.medal, f.country_code,\n",
+        "         COALESCE(c.region, f.noc) AS country\n",
+        "  FROM workspace.curated.fact_results f\n",
+        "  JOIN workspace.curated.dim_games g ON f.games = g.games\n",
+        "  JOIN workspace.curated.dim_country c ON f.noc = c.noc\n",
+        "  WHERE f.is_medal = 1\n",
+        ")\n",
+        "SELECT country,\n",
+        "       COUNT_IF(medal = 'Gold') AS gold,\n",
+        "       COUNT_IF(medal = 'Silver') AS silver,\n",
+        "       COUNT_IF(medal = 'Bronze') AS bronze,\n",
+        "       COUNT(*) AS total_medals\n",
+        "FROM medals\n",
+        "GROUP BY country\n",
+        "ORDER BY total_medals DESC\n",
+        "LIMIT 10\n"
+      ]
+    },
+    {
+      "name": "q2",
+      "displayName": "Q2 - Do richer countries win more medals?",
+      "queryLines": [
+        "WITH medals AS (\n",
+        "  -- a team medal has one row per athlete: count it once per country\n",
+        "  SELECT DISTINCT f.games, g.year, g.season, f.event, f.medal, f.country_code,\n",
+        "         COALESCE(c.region, f.noc) AS country\n",
+        "  FROM workspace.curated.fact_results f\n",
+        "  JOIN workspace.curated.dim_games g ON f.games = g.games\n",
+        "  JOIN workspace.curated.dim_country c ON f.noc = c.noc\n",
+        "  WHERE f.is_medal = 1\n",
+        "),\n",
+        "participants AS (\n",
+        "  SELECT DISTINCT f.games, g.year, f.country_code\n",
+        "  FROM workspace.curated.fact_results f\n",
+        "  JOIN workspace.curated.dim_games g ON f.games = g.games\n",
+        "  WHERE g.season = 'Summer' AND f.country_code IS NOT NULL\n",
+        "),\n",
+        "country_games AS (\n",
+        "  -- countries that took part but won nothing stay with 0 medals\n",
+        "  SELECT p.games, p.year, p.country_code, COUNT(m.medal) AS medals\n",
+        "  FROM participants p\n",
+        "  LEFT JOIN medals m ON m.games = p.games AND m.country_code = p.country_code\n",
+        "  GROUP BY p.games, p.year, p.country_code\n",
+        "),\n",
+        "ranked AS (\n",
+        "  SELECT c.games, c.medals,\n",
+        "         NTILE(4) OVER (PARTITION BY c.games ORDER BY e.gdp_per_capita) AS gdp_group,\n",
+        "         NTILE(4) OVER (PARTITION BY c.games ORDER BY e.population) AS population_group\n",
+        "  FROM country_games c\n",
+        "  JOIN workspace.curated.dim_country_economy e ON e.country_code = c.country_code AND e.year = c.year\n",
+        "  WHERE e.gdp_per_capita IS NOT NULL AND e.population IS NOT NULL\n",
+        "),\n",
+        "measures AS (\n",
+        "  SELECT 'GDP per capita' AS measure, gdp_group AS quarter, medals FROM ranked\n",
+        "  UNION ALL\n",
+        "  SELECT 'Population' AS measure, population_group AS quarter, medals FROM ranked\n",
+        ")\n",
+        "SELECT measure,\n",
+        "       CASE quarter WHEN 1 THEN '1 - lowest' WHEN 2 THEN '2' WHEN 3 THEN '3' ELSE '4 - highest' END AS country_group,\n",
+        "       ROUND(AVG(medals), 1) AS avg_medals_per_games,\n",
+        "       ROUND(100 * AVG(CASE WHEN medals > 0 THEN 1 ELSE 0 END), 1) AS pct_won_a_medal\n",
+        "FROM measures\n",
+        "GROUP BY measure, quarter\n",
+        "ORDER BY measure, quarter\n"
+      ]
+    },
+    {
+      "name": "q3",
+      "displayName": "Q3 - How did women's participation change over the years?",
+      "queryLines": [
+        "SELECT g.year, g.season,\n",
+        "       COUNT(DISTINCT CASE WHEN a.sex = 'F' THEN f.athlete_id END) AS women,\n",
+        "       COUNT(DISTINCT f.athlete_id) AS athletes,\n",
+        "       ROUND(100 * COUNT(DISTINCT CASE WHEN a.sex = 'F' THEN f.athlete_id END)\n",
+        "             / COUNT(DISTINCT f.athlete_id), 1) AS pct_women\n",
+        "FROM workspace.curated.fact_results f\n",
+        "JOIN workspace.curated.dim_games g ON f.games = g.games\n",
+        "JOIN workspace.curated.dim_athlete a ON f.athlete_id = a.athlete_id\n",
+        "GROUP BY g.year, g.season\n",
+        "ORDER BY g.year, g.season\n"
+      ]
+    },
+    {
+      "name": "q4",
+      "displayName": "Q4 - What is the average age and height of medal winners in each sport?",
+      "queryLines": [
+        "SELECT e.sport,\n",
+        "       COUNT(*) AS winners,\n",
+        "       ROUND(AVG(f.age), 1) AS avg_age,\n",
+        "       ROUND(AVG(CASE WHEN a.sex = 'M' THEN f.height END), 1) AS avg_height_men,\n",
+        "       ROUND(AVG(CASE WHEN a.sex = 'F' THEN f.height END), 1) AS avg_height_women\n",
+        "FROM workspace.curated.fact_results f\n",
+        "JOIN workspace.curated.dim_event e ON f.event = e.event\n",
+        "JOIN workspace.curated.dim_athlete a ON f.athlete_id = a.athlete_id\n",
+        "WHERE f.is_medal = 1\n",
+        "GROUP BY e.sport\n",
+        "HAVING COUNT(f.height) >= 30\n",
+        "ORDER BY avg_age DESC\n"
+      ]
+    },
+    {
+      "name": "q5",
+      "displayName": "Q5 - Does the host country win more medals in the year it hosts?",
+      "queryLines": [
+        "WITH hosts AS (\n",
+        "  SELECT * FROM VALUES\n",
+        "    ('1896 Summer', 'Greece'), ('1900 Summer', 'France'), ('1904 Summer', 'USA'),\n",
+        "    ('1906 Summer', 'Greece'), ('1908 Summer', 'UK'), ('1912 Summer', 'Sweden'),\n",
+        "    ('1920 Summer', 'Belgium'), ('1924 Summer', 'France'), ('1924 Winter', 'France'),\n",
+        "    ('1928 Summer', 'Netherlands'), ('1928 Winter', 'Switzerland'), ('1932 Summer', 'USA'),\n",
+        "    ('1932 Winter', 'USA'), ('1936 Summer', 'Germany'), ('1936 Winter', 'Germany'),\n",
+        "    ('1948 Summer', 'UK'), ('1948 Winter', 'Switzerland'), ('1952 Summer', 'Finland'),\n",
+        "    ('1952 Winter', 'Norway'), ('1956 Summer', 'Australia'), ('1956 Winter', 'Italy'),\n",
+        "    ('1960 Summer', 'Italy'), ('1960 Winter', 'USA'), ('1964 Summer', 'Japan'),\n",
+        "    ('1964 Winter', 'Austria'), ('1968 Summer', 'Mexico'), ('1968 Winter', 'France'),\n",
+        "    ('1972 Summer', 'Germany'), ('1972 Winter', 'Japan'), ('1976 Summer', 'Canada'),\n",
+        "    ('1976 Winter', 'Austria'), ('1980 Summer', 'Russia'), ('1980 Winter', 'USA'),\n",
+        "    ('1984 Summer', 'USA'), ('1984 Winter', 'Serbia'), ('1988 Summer', 'South Korea'),\n",
+        "    ('1988 Winter', 'Canada'), ('1992 Summer', 'Spain'), ('1992 Winter', 'France'),\n",
+        "    ('1994 Winter', 'Norway'), ('1996 Summer', 'USA'), ('1998 Winter', 'Japan'),\n",
+        "    ('2000 Summer', 'Australia'), ('2002 Winter', 'USA'), ('2004 Summer', 'Greece'),\n",
+        "    ('2006 Winter', 'Italy'), ('2008 Summer', 'China'), ('2010 Winter', 'Canada'),\n",
+        "    ('2012 Summer', 'UK'), ('2014 Winter', 'Russia'), ('2016 Summer', 'Brazil')\n",
+        "  AS t(games, country)\n",
+        "),\n",
+        "medals AS (\n",
+        "  -- a team medal has one row per athlete: count it once per country\n",
+        "  SELECT DISTINCT f.games, g.year, g.season, f.event, f.medal, f.country_code,\n",
+        "         COALESCE(c.region, f.noc) AS country\n",
+        "  FROM workspace.curated.fact_results f\n",
+        "  JOIN workspace.curated.dim_games g ON f.games = g.games\n",
+        "  JOIN workspace.curated.dim_country c ON f.noc = c.noc\n",
+        "  WHERE f.is_medal = 1\n",
+        "),\n",
+        "all_games AS (\n",
+        "  SELECT games, season, ROW_NUMBER() OVER (PARTITION BY season ORDER BY year) AS n\n",
+        "  FROM workspace.curated.dim_games\n",
+        "),\n",
+        "totals AS (\n",
+        "  SELECT games, COUNT(*) AS all_medals FROM medals GROUP BY games\n",
+        "),\n",
+        "host_shares AS (\n",
+        "  -- offset 0 = the Games it hosted, -1 = the one before, 1 = the one after\n",
+        "  SELECT h.games, h.country, o.n - g.n AS offset_games,\n",
+        "         COUNT(m.medal) AS medals,\n",
+        "         100 * COUNT(m.medal) / MAX(t.all_medals) AS share\n",
+        "  FROM hosts h\n",
+        "  JOIN all_games g ON g.games = h.games\n",
+        "  JOIN all_games o ON o.season = g.season AND o.n BETWEEN g.n - 1 AND g.n + 1\n",
+        "  JOIN totals t ON t.games = o.games\n",
+        "  LEFT JOIN medals m ON m.games = o.games AND m.country = h.country\n",
+        "  GROUP BY h.games, h.country, o.n, g.n\n",
+        ")\n",
+        "SELECT games, country,\n",
+        "       MAX(CASE WHEN offset_games = 0 THEN medals END) AS medals_as_host,\n",
+        "       ROUND(MAX(CASE WHEN offset_games = 0 THEN share END), 1) AS share_as_host_pct,\n",
+        "       ROUND(AVG(CASE WHEN offset_games <> 0 THEN share END), 1) AS share_before_after_pct,\n",
+        "       ROUND(MAX(CASE WHEN offset_games = 0 THEN share END)\n",
+        "             - AVG(CASE WHEN offset_games <> 0 THEN share END), 1) AS difference_points\n",
+        "FROM host_shares\n",
+        "GROUP BY games, country\n",
+        "ORDER BY games\n"
+      ]
+    },
+    {
+      "name": "kpi",
+      "displayName": "Totals",
+      "queryLines": [
+        "SELECT COUNT(DISTINCT athlete_id) AS athletes, COUNT(DISTINCT games) AS games, COUNT(DISTINCT noc) AS teams\n",
+        "FROM workspace.curated.fact_results"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "olympics",
+      "displayName": "Olympics",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# 120 years of Olympics: who wins, and why?\n",
+                "Sources: Kaggle and the World Bank. A team medal is counted once per country."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_athletes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "athletes",
+                      "expression": "`athletes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "athletes",
+                  "displayName": "Athletes"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Athletes"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 4,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_games",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "games",
+                      "expression": "`games`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "games",
+                  "displayName": "Games"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Games"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 4,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_teams",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "teams",
+                      "expression": "`teams`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "teams",
+                  "displayName": "Olympic teams"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Olympic teams"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 2,
+            "width": 4,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "top_countries",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "q1",
+                  "fields": [
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "total_medals",
+                      "expression": "`total_medals`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "total_medals",
+                  "displayName": "Medals",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Medals"
+                  }
+                },
+                "y": {
+                  "fieldName": "country",
+                  "displayName": "Country",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "axis": {
+                    "title": "Country"
+                  }
+                },
+                "label": {
+                  "show": true
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "1. Top 10 countries by medals",
+                "showDescription": true,
+                "description": "Summer and Winter Games, 1896 to 2016"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "income_population",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "q2",
+                  "fields": [
+                    {
+                      "name": "country_group",
+                      "expression": "`country_group`"
+                    },
+                    {
+                      "name": "avg_medals_per_games",
+                      "expression": "`avg_medals_per_games`"
+                    },
+                    {
+                      "name": "measure",
+                      "expression": "`measure`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "country_group",
+                  "displayName": "Group of countries",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": "Group of countries"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg_medals_per_games",
+                  "displayName": "Average medals per country",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Average medals per country"
+                  }
+                },
+                "color": {
+                  "fieldName": "measure",
+                  "displayName": "Measure",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true
+                }
+              },
+              "mark": {
+                "layout": "group"
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "2. Richer and larger countries win more",
+                "showDescription": true,
+                "description": "Summer Games from 1960, average per Games"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "women",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "q3",
+                  "fields": [
+                    {
+                      "name": "year",
+                      "expression": "`year`"
+                    },
+                    {
+                      "name": "pct_women",
+                      "expression": "`pct_women`"
+                    },
+                    {
+                      "name": "season",
+                      "expression": "`season`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "year",
+                  "displayName": "Year",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Year"
+                  }
+                },
+                "y": {
+                  "fieldName": "pct_women",
+                  "displayName": "Women, % of athletes",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Women, % of athletes"
+                  }
+                },
+                "color": {
+                  "fieldName": "season",
+                  "displayName": "Season",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "3. Share of women among athletes"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "winners",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "q4",
+                  "fields": [
+                    {
+                      "name": "sport",
+                      "expression": "`sport`"
+                    },
+                    {
+                      "name": "winners",
+                      "expression": "`winners`"
+                    },
+                    {
+                      "name": "avg_age",
+                      "expression": "`avg_age`"
+                    },
+                    {
+                      "name": "avg_height_men",
+                      "expression": "`avg_height_men`"
+                    },
+                    {
+                      "name": "avg_height_women",
+                      "expression": "`avg_height_women`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "sport",
+                    "displayName": "Sport"
+                  },
+                  {
+                    "fieldName": "winners",
+                    "displayName": "Winners"
+                  },
+                  {
+                    "fieldName": "avg_age",
+                    "displayName": "Average age"
+                  },
+                  {
+                    "fieldName": "avg_height_men",
+                    "displayName": "Height men (cm)"
+                  },
+                  {
+                    "fieldName": "avg_height_women",
+                    "displayName": "Height women (cm)"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "4. Average age and height of medal winners"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 18,
+            "width": 12,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "host",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "q5",
+                  "fields": [
+                    {
+                      "name": "games",
+                      "expression": "`games`"
+                    },
+                    {
+                      "name": "difference_points",
+                      "expression": "`difference_points`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "games",
+                  "displayName": "Games",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": "Games"
+                  }
+                },
+                "y": {
+                  "fieldName": "difference_points",
+                  "displayName": "Change in medal share (points)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Change in medal share (points)"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "5. Host country: medal share compared with the Games before and after",
+                "showDescription": true,
+                "description": "Above zero means the host won a larger share at home"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 26,
+            "width": 12,
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ]
+}
